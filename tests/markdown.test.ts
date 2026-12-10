@@ -233,3 +233,16 @@ describe('markdownToBlocks: 続きを読むの文言の境界', () => {
     expect(JSON.parse(m![1])).toEqual({ customText: 'a"b\\"c' });
   });
 });
+
+describe('markdownToBlocks: 続きを読むの判定の速さ', () => {
+  it('空白の多い閉じていない行でも時間がかからない', () => {
+    const start = Date.now();
+    const out = markdownToBlocks(`<!--more${' '.repeat(50000)}x-->y`);
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(out).not.toContain('<!-- wp:more');
+  });
+
+  it('<!--more\t文言--> のタブ区切りも受け付ける', () => {
+    expect(markdownToBlocks('<!--more\t続き-->')).toContain('{"customText":"続き"}');
+  });
+});

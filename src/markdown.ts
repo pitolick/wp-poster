@@ -67,8 +67,6 @@ function renderToken(token: Token): string {
 /** 単独行の `<!--nextpage-->` */
 const RE_NEXTPAGE = /^<!--nextpage-->$/;
 /** 単独行の `<!--more-->` / `<!--more 続きを読む-->`（後ろの文字は「続きを読む」のリンクの文言） */
-// 文言に `-->` を含めない（`<!--more 続き-->本文<!--x-->` のような行は core/html のまま）
-const RE_MORE = /^<!--more(?:[ \t]+((?:(?!-->)[^\n])*?))?[ \t]*-->$/;
 
 /** `<!--more-->` の抜粋を本文の先頭に出さない印 */
 const NOTEASER = '<!--noteaser-->';
@@ -87,9 +85,9 @@ function renderPageBreak(
   if (RE_NEXTPAGE.test(text)) {
     return { html: wrapBlock('nextpage', '<!--nextpage-->'), usedNoTeaser: false };
   }
-  const more = RE_MORE.exec(text);
-  if (!more) return null;
-  const customText = more[1]?.trim();
+  const more = parseMore(text);
+  if (more === null) return null;
+  const customText = more;
   const attrs: Record<string, unknown> = {};
   if (customText) attrs.customText = customText;
   if (noTeaser) attrs.noTeaser = true;
@@ -97,6 +95,24 @@ function renderPageBreak(
   const body = [customText ? `<!--more ${customText}-->` : '<!--more-->'];
   if (noTeaser) body.push(NOTEASER);
   return { html: wrapBlock(name, body.join('\n')), usedNoTeaser: noTeaser };
+}
+
+/**
+ * `<!--more-->` / `<!--more 文言-->` の行なら文言（無ければ空文字）を、違えば null を返す。
+ * 文言は `more` の後に空白で区切って書いたもの。文言に `-->` や改行を含む行
+ * （`<!--more 続き-->本文<!--x-->` など）は対象外（core/html のまま）。
+ * 正規表現の後戻りで長い行に時間がかからないよう、前後を確かめて中を調べるだけにする。
+ */
+function parseMore(text: string): string | null {
+  const head = '<!--more';
+  const tail = '-->';
+  if (!text.startsWith(head) || !text.endsWith(tail) || text.length < head.length + tail.length) {
+    return null;
+  }
+  const inner = text.slice(head.length, text.length - tail.length);
+  if (inner !== '' && inner[0] !== ' ' && inner[0] !== '\t') return null; // <!--moreover--> など
+  if (inner.includes(tail) || inner.includes('\n')) return null;
+  return inner.trim();
 }
 
 /**
