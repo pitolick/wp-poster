@@ -15,7 +15,7 @@ import type {
 import { WPPosterError } from './errors.js';
 import { sanitizeSlug } from './slug.js';
 
-export const WP_POSTER_VERSION = '0.8.0';
+export const WP_POSTER_VERSION = '0.9.0';
 
 export type {
   PostInput,
