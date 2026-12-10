@@ -211,3 +211,25 @@ describe('markdownToBlocks: 改ページ・続きを読む', () => {
     expect(out).not.toContain('<!-- wp:more');
   });
 });
+
+describe('markdownToBlocks: 続きを読むの文言の境界', () => {
+  it('コメントの後に文字が続く行は core/html のまま', () => {
+    const out = markdownToBlocks('<!--more 続き-->本文<!--other-->');
+    expect(out).not.toContain('<!-- wp:more');
+    expect(out).toContain('<!-- wp:html -->');
+  });
+
+  it('文言の末尾のバックスラッシュで属性の JSON を壊さない', () => {
+    const out = markdownToBlocks('<!--more path\\-->');
+    const m = /^<!-- wp:more (\{.*\}) -->/.exec(out);
+    expect(m).not.toBeNull();
+    expect(JSON.parse(m![1])).toEqual({ customText: 'path\\' });
+  });
+
+  it('文言の中の引用符は \\u0022 にして、JSON として読める', () => {
+    const out = markdownToBlocks('<!--more a"b\\"c-->');
+    const m = /^<!-- wp:more (\{.*\}) -->/.exec(out);
+    expect(m![1]).not.toMatch(/[^\\]\\"/);
+    expect(JSON.parse(m![1])).toEqual({ customText: 'a"b\\"c' });
+  });
+});

@@ -167,13 +167,17 @@ add_action( 'init', function () {
 	);
 	foreach ( $keys as $key ) {
 		register_post_meta(
-			'post', // 固定ページやカスタム投稿タイプにも使うなら、その post type ごとに登録する
+			'post', // 固定ページやカスタム投稿タイプにも使うなら、その post type ごとに登録する（下の注意も参照）
 			$key,
 			array(
 				'type'              => 'string',
 				'single'            => true,
 				'show_in_rest'      => true,
-				'sanitize_callback' => 'sanitize_text_field',
+				// sanitize_text_field は使わない（`%de` のような「% と 16 進 2 桁」を消すので、
+				// Rank Math の `%description%`・Yoast の `%%date%%` などの置換変数が壊れる）
+				'sanitize_callback' => function ( $value ) {
+					return trim( wp_strip_all_tags( (string) $value ) );
+				},
 				'auth_callback'     => function ( $allowed, $meta_key, $post_id ) {
 					return current_user_can( 'edit_post', $post_id );
 				},
@@ -182,6 +186,8 @@ add_action( 'init', function () {
 	}
 } );
 ```
+
+カスタム投稿タイプに登録するときは、その post type が `custom-fields` を support している必要がある（`supports` に無ければ `add_post_type_support( 'my_type', 'custom-fields' )`）。support が無いと REST の応答にも `meta` が出ず、書いた meta は捨てられ、下の `onUnsavedMeta` でも検知できない。
 
 登録漏れに気づけるよう、`onUnsavedMeta` を指定すると、投稿・更新の応答の `meta` に現れなかったキーを知らせる（`seo` 由来のキーに限らず、送った meta 全部が対象）。値が `null` のキー（削除の指定）は対象にしない。投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる（メディアの親の設定・`cacheBust` の後に呼ぶ。投げると戻り値は受け取れないので `postId` を使う）。応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので呼ばない。
 
@@ -311,7 +317,8 @@ if (warnings.length > 0) {
   console.warn(warnings);
 }
 
-const poster = new WPPoster({ url, username, appPassword });
+// frontmatter に seo を書くなら seoPlugin が要る（無いと WPPosterError）
+const poster = new WPPoster({ url, username, appPassword, seoPlugin: 'rank-math' });
 await poster.publish({
   ...input!,
   markerTransformers: [affilicardMarker], // サイト固有マーカーは呼び出し側で注入

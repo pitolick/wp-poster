@@ -67,7 +67,8 @@ function renderToken(token: Token): string {
 /** 単独行の `<!--nextpage-->` */
 const RE_NEXTPAGE = /^<!--nextpage-->$/;
 /** 単独行の `<!--more-->` / `<!--more 続きを読む-->`（後ろの文字は「続きを読む」のリンクの文言） */
-const RE_MORE = /^<!--more(?:[ \t]+([^\n]*?))?[ \t]*-->$/;
+// 文言に `-->` を含めない（`<!--more 続き-->本文<!--x-->` のような行は core/html のまま）
+const RE_MORE = /^<!--more(?:[ \t]+((?:(?!-->)[^\n])*?))?[ \t]*-->$/;
 
 /** `<!--more-->` の抜粋を本文の先頭に出さない印 */
 const NOTEASER = '<!--noteaser-->';
@@ -103,12 +104,15 @@ function renderPageBreak(
  * コメントを途中で閉じたり HTML として読まれたりする文字を \u 形式にする。
  */
 function serializeBlockAttrs(attrs: Record<string, unknown>): string {
-  return JSON.stringify(attrs)
-    .replace(/--/g, '\\u002d\\u002d')
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\\"/g, '\\u0022');
+  return (
+    JSON.stringify(attrs)
+      .replace(/--/g, '\\u002d\\u002d')
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      // 文字列の中の `\"` だけを置き換える。`\\`（バックスラッシュそのもの）は飛ばして、その後の閉じ引用符を壊さない
+      .replace(/\\\\|\\"/g, (m) => (m === '\\"' ? '\\u0022' : m))
+  );
 }
 
 /** core/heading の level 既定値。既定値は属性に書かないのが現行 WP の保存形。 */
