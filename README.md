@@ -174,9 +174,10 @@ add_action( 'init', function () {
 				'single'            => true,
 				'show_in_rest'      => true,
 				// sanitize_text_field は使わない（`%de` のような「% と 16 進 2 桁」を消すので、
-				// Rank Math の `%description%`・Yoast の `%%date%%` などの置換変数が壊れる）
+				// Rank Math の `%description%`・Yoast の `%%date%%` などの置換変数が壊れる）。
+				// タグを除く前に、タグでない単独の `<` を `&lt;` にする（`x<y` が `x` に切り詰められないように）
 				'sanitize_callback' => function ( $value ) {
-					return trim( wp_strip_all_tags( (string) $value ) );
+					return trim( wp_strip_all_tags( wp_pre_kses_less_than( (string) $value ) ) );
 				},
 				'auth_callback'     => function ( $allowed, $meta_key, $post_id ) {
 					return current_user_can( 'edit_post', $post_id );
