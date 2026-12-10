@@ -1,11 +1,17 @@
 import { WPClient } from './client.js';
 import { markdownToBlocks } from './markdown.js';
 import { uploadFeaturedImage } from './images.js';
-import { buildMetaPayload } from './meta.js';
+import { buildMetaPayload, findUnsavedMetaKeys, mergeSeoMeta, seoToMeta } from './meta.js';
 import { resolveContentImages, type ResolvedContentImage } from './content-images.js';
 import type { CacheBustHook } from './cache-bust.js';
 import { noopCacheBust } from './cache-bust.js';
-import type { PostInput, WPPosterConfig, WPPostResponse } from './types.js';
+import type {
+  PostInput,
+  SeoPlugin,
+  UnsavedMetaInfo,
+  WPPosterConfig,
+  WPPostResponse,
+} from './types.js';
 import { WPPosterError } from './errors.js';
 import { sanitizeSlug } from './slug.js';
 
@@ -14,6 +20,9 @@ export const WP_POSTER_VERSION = '0.8.0';
 export type {
   PostInput,
   PostMeta,
+  SeoInput,
+  SeoPlugin,
+  UnsavedMetaInfo,
   ImageInput,
   MarkerTransformer,
   WPPosterConfig,
@@ -27,6 +36,7 @@ export type {
 export { WPClient } from './client.js';
 export { WPPosterError, WPRequestError } from './errors.js';
 export { markdownToBlocks } from './markdown.js';
+export { SEO_META_KEYS } from './meta.js';
 export { extractMarkers, restoreMarkers } from './transformers.js';
 export { downloadImage, uploadFeaturedImage } from './images.js';
 export {
@@ -96,17 +106,21 @@ interface BuiltPayload {
 export class WPPoster {
   private readonly client: WPClient;
   private readonly fetchFn: typeof fetch;
+  private readonly seoPlugin: SeoPlugin | undefined;
+  private readonly onUnsavedMeta: ((info: UnsavedMetaInfo) => void) | undefined;
 
   constructor(config: WPPosterConfig) {
     this.client = new WPClient(config);
     this.fetchFn = config.fetch ?? globalThis.fetch;
+    this.seoPlugin = config.seoPlugin;
+    this.onUnsavedMeta = config.onUnsavedMeta;
   }
 
   /** 新規投稿 */
   async publish(input: PostInput, options: PublishOptions = {}): Promise<WPPostResponse> {
     const built = await this.buildPayload(input, options);
     const post = await this.client.createPost(built.payload);
-    await this.attachMedia(built, post.id);
+    await this.afterSave(built, post);
     await (options.cacheBust ?? noopCacheBust)(post);
     return post;
   }
@@ -119,7 +133,7 @@ export class WPPoster {
   ): Promise<WPPostResponse> {
     const built = await this.buildPayload(input, options);
     const post = await this.client.updatePost(id, built.payload);
-    await this.attachMedia(built, post.id);
+    await this.afterSave(built, post);
     await (options.cacheBust ?? noopCacheBust)(post);
     return post;
   }
@@ -165,7 +179,7 @@ export class WPPoster {
       post = await this.client.createAt(postType, payload);
       created = true;
     }
-    await this.attachMedia(built, post.id);
+    await this.afterSave(built, post);
     await (options.cacheBust ?? noopCacheBust)(post);
     return {
       id: post.id,
@@ -173,6 +187,24 @@ export class WPPoster {
       link: post.link,
       ...(built.contentImages.length ? { contentImages: built.contentImages } : {}),
     };
+  }
+
+  /** 保存後の処理: メディアの親の設定と、送った meta が保存されたかの確認 */
+  private async afterSave(built: BuiltPayload, post: WPPostResponse): Promise<void> {
+    await this.attachMedia(built, post.id);
+    this.checkUnsavedMeta(built.payload, post);
+  }
+
+  /**
+   * 送った meta が保存後の応答に現れたかを確かめ、無いキーがあれば `onUnsavedMeta` に知らせる。
+   * WP の REST は、`register_post_meta`（`show_in_rest`）されていない meta をエラーを出さずに捨てるため
+   */
+  private checkUnsavedMeta(payload: Record<string, unknown>, post: WPPostResponse): void {
+    if (!this.onUnsavedMeta) return;
+    const sent = payload.meta;
+    if (!sent || typeof sent !== 'object') return;
+    const keys = findUnsavedMetaKeys(sent as Record<string, unknown>, post.meta);
+    if (keys && keys.length > 0) this.onUnsavedMeta({ postId: post.id, keys });
   }
 
   /**
@@ -201,6 +233,14 @@ export class WPPoster {
     const payload: Record<string, unknown> = {};
     let contentImages: ResolvedContentImage[] = [];
     let unattachedContentMediaIds: number[] = [];
+
+    // seo は seoPlugin のキーに置き換えて meta と合わせる。どちらも無ければ meta を送らない。
+    // 指定の誤りで投げるので、画像のアップロードやタグの作成より先に組み立てる（途中で止まって残骸を作らない）
+    const seoMeta = seoToMeta(input.seo, this.seoPlugin);
+    const meta =
+      input.meta || Object.keys(seoMeta).length > 0
+        ? mergeSeoMeta(seoMeta, buildMetaPayload(input.meta))
+        : undefined;
 
     if (input.title !== undefined) payload.title = input.title;
     if (input.slug !== undefined) payload.slug = input.slug;
@@ -242,9 +282,7 @@ export class WPPoster {
       payload.featured_media = 0;
     }
 
-    if (input.meta) {
-      payload.meta = buildMetaPayload(input.meta);
-    }
+    if (meta) payload.meta = meta;
 
     return { payload, contentImages, unattachedContentMediaIds };
   }

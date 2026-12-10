@@ -120,3 +120,25 @@ describe('validateFrontmatter', () => {
     expect(withoutOpt.warnings).toContain('unknown frontmatter key: products');
   });
 });
+
+describe('validateFrontmatter: seo', () => {
+  it('title / description / focusKeyword の文字列なら ok', () => {
+    const r = validateFrontmatter({
+      title: 't',
+      seo: { title: 'S', description: 'D', focusKeyword: 'K' },
+    });
+    expect(r).toEqual({ ok: true, errors: [], warnings: [] });
+  });
+
+  it('オブジェクトでない・未知の項目・文字列でない値はエラー', () => {
+    expect(validateFrontmatter({ title: 't', seo: 'x' }).errors).toContain(
+      'seo must be an object if specified',
+    );
+    const r = validateFrontmatter({ title: 't', seo: { titel: 'S', description: 1 } });
+    expect(r.ok).toBe(false);
+    expect(r.errors).toContain(
+      'unknown seo field: titel (expected one of: title, description, focusKeyword)',
+    );
+    expect(r.errors).toContain('seo.description must be a string');
+  });
+});

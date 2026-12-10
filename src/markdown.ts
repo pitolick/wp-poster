@@ -34,10 +34,50 @@ function renderToken(token: Token): string {
       return renderCode(token as Tokens.Code);
     case 'space':
       return '';
+    case 'html': {
+      const pageBreak = renderPageBreak((token as Tokens.HTML).raw);
+      if (pageBreak) return pageBreak;
+      return wrapBlock('html', marked.parser([token]).trim());
+    }
     default:
       // 未対応トークンは生 HTML として core/html ブロックに退避（後続タスクで上書き）
       return wrapBlock('html', marked.parser([token]).trim());
   }
+}
+
+/** 単独行の `<!--nextpage-->` */
+const RE_NEXTPAGE = /^<!--nextpage-->$/;
+/** 単独行の `<!--more-->` / `<!--more 続きを読む-->`（後ろの文字は「続きを読む」のリンクの文言） */
+const RE_MORE = /^<!--more(?:[ \t]+([^\n]*?))?[ \t]*-->$/;
+
+/**
+ * WP 標準の改ページ（`<!--nextpage-->`）・続きを読む（`<!--more-->`）の行を、
+ * ブロックエディタが保存するのと同じ形の core/nextpage・core/more にする。
+ * 当たらなければ null（呼び出し側が core/html に退避する）。
+ */
+function renderPageBreak(raw: string): string | null {
+  const text = raw.trim();
+  if (RE_NEXTPAGE.test(text)) return wrapBlock('nextpage', '<!--nextpage-->');
+  const more = RE_MORE.exec(text);
+  if (more) {
+    const customText = more[1]?.trim();
+    if (!customText) return wrapBlock('more', '<!--more-->');
+    return wrapBlock(`more ${serializeBlockAttrs({ customText })}`, `<!--more ${customText}-->`);
+  }
+  return null;
+}
+
+/**
+ * ブロックのコメントに書く属性の JSON。ブロックエディタ（serializeAttributes）と同じく、
+ * コメントを途中で閉じたり HTML として読まれたりする文字を \u 形式にする。
+ */
+function serializeBlockAttrs(attrs: Record<string, unknown>): string {
+  return JSON.stringify(attrs)
+    .replace(/--/g, '\\u002d\\u002d')
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\\"/g, '\\u0022');
 }
 
 /** core/heading の level 既定値。既定値は属性に書かないのが現行 WP の保存形。 */

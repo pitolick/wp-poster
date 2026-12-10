@@ -135,3 +135,56 @@ describe('markdownToBlocks: マーカートランスフォーマー結合', () =
     expect(a).toBe(b);
   });
 });
+
+describe('markdownToBlocks: 改ページ・続きを読む', () => {
+  it('単独行の <!--nextpage--> を core/nextpage にする', () => {
+    const out = markdownToBlocks('1 ページ目。\n\n<!--nextpage-->\n\n2 ページ目。');
+    expect(out).toBe(
+      '<!-- wp:paragraph -->\n<p>1 ページ目。</p>\n<!-- /wp:paragraph -->\n\n' +
+        '<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->\n\n' +
+        '<!-- wp:paragraph -->\n<p>2 ページ目。</p>\n<!-- /wp:paragraph -->',
+    );
+  });
+
+  it('空行を挟まず次の段落が続いても core/nextpage にする', () => {
+    const out = markdownToBlocks('<!--nextpage-->\n次の段落');
+    expect(out).toContain('<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->');
+    expect(out).toContain('<p>次の段落</p>');
+  });
+
+  it('<!--more--> を core/more にする', () => {
+    expect(markdownToBlocks('<!--more-->')).toBe(
+      '<!-- wp:more -->\n<!--more-->\n<!-- /wp:more -->',
+    );
+    expect(markdownToBlocks('<!--more -->')).toBe(
+      '<!-- wp:more -->\n<!--more-->\n<!-- /wp:more -->',
+    );
+  });
+
+  it('<!--more 文言--> は customText 付きの core/more にする', () => {
+    expect(markdownToBlocks('<!--more 続きを読む-->')).toBe(
+      '<!-- wp:more {"customText":"続きを読む"} -->\n<!--more 続きを読む-->\n<!-- /wp:more -->',
+    );
+  });
+
+  it('customText の属性はコメントを壊す文字を \\u 形式にする', () => {
+    const out = markdownToBlocks('<!--more <b>"A" & B</b>-->');
+    expect(out).toContain(
+      '<!-- wp:more {"customText":"\\u003cb\\u003e\\u0022A\\u0022 \\u0026 B\\u003c/b\\u003e"} -->',
+    );
+    expect(out).toContain('<!--more <b>"A" & B</b>-->');
+  });
+
+  it('似ているが違うコメント・ほかの HTML は従来どおり core/html', () => {
+    expect(markdownToBlocks('<!--moreover-->')).toContain('<!-- wp:html -->');
+    expect(markdownToBlocks('<!--nextpage 2-->')).toContain('<!-- wp:html -->');
+    expect(markdownToBlocks('<div>x</div>')).toBe(
+      '<!-- wp:html -->\n<div>x</div>\n<!-- /wp:html -->',
+    );
+  });
+
+  it('段落の中に書いた <!--nextpage--> はブロックにしない', () => {
+    const out = markdownToBlocks('文中 <!--nextpage--> の例');
+    expect(out).not.toContain('<!-- wp:nextpage -->');
+  });
+});

@@ -19,5 +19,6 @@ export function adaptToPostInput(frontmatter: DraftFrontmatter, content: string)
   if (frontmatter.tags !== undefined) input.tags = frontmatter.tags;
   if (frontmatter.featuredImage !== undefined) input.featuredImage = frontmatter.featuredImage;
   if (frontmatter.meta !== undefined) input.meta = frontmatter.meta;
+  if (frontmatter.seo !== undefined) input.seo = frontmatter.seo;
   return input;
 }

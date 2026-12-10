@@ -60,3 +60,10 @@ describe('adaptToPostInput', () => {
     expect(input).toEqual({ title: 't', content: '本文' });
   });
 });
+
+describe('adaptToPostInput: seo', () => {
+  it('seo を PostInput に移す', () => {
+    const input = adaptToPostInput({ title: 't', seo: { title: 'S' } }, '本文');
+    expect(input.seo).toEqual({ title: 'S' });
+  });
+});

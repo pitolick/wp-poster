@@ -9,8 +9,11 @@ const KNOWN_KEYS = new Set([
   'tags',
   'featuredImage',
   'meta',
+  'seo',
   'source',
 ]);
+
+const SEO_FIELDS = new Set(['title', 'description', 'focusKeyword']);
 
 const STATUSES = new Set(['draft', 'publish', 'future', 'pending', 'private']);
 
@@ -32,6 +35,8 @@ export interface DraftFrontmatter {
   tags?: string[];
   featuredImage?: DraftFeaturedImage | null;
   meta?: Record<string, string | number | boolean>;
+  /** SEO プラグインに依存しない SEO 項目（`PostInput.seo`）。書き先は `WPPosterConfig.seoPlugin` で決まる */
+  seo?: { title?: string; description?: string; focusKeyword?: string };
   /**
    * orchestrator がドラフト生成元を追跡するためのトレースメタ。
    * wp-poster は値を解釈せず、WP REST API にも送信しない（adapter で除外）。
@@ -140,6 +145,21 @@ export function validateFrontmatter(
       for (const [k, v] of Object.entries(metaObj)) {
         if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
           errors.push(`meta.${k} must be string | number | boolean`);
+        }
+      }
+    }
+  }
+
+  // seo
+  if (obj.seo !== undefined) {
+    if (typeof obj.seo !== 'object' || obj.seo === null || Array.isArray(obj.seo)) {
+      errors.push('seo must be an object if specified');
+    } else {
+      for (const [k, v] of Object.entries(obj.seo as Record<string, unknown>)) {
+        if (!SEO_FIELDS.has(k)) {
+          errors.push(`unknown seo field: ${k} (expected one of: ${[...SEO_FIELDS].join(', ')})`);
+        } else if (typeof v !== 'string') {
+          errors.push(`seo.${k} must be a string`);
         }
       }
     }

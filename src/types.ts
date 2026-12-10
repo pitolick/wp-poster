@@ -33,6 +33,49 @@ export interface WPPosterConfig {
    * wp-poster 内では console を呼ばないので、ロギングは呼出側が行う想定。
    */
   onMissingCategory?: (name: string) => void;
+  /**
+   * `PostInput.seo` をどの SEO プラグインの post meta に書くか。
+   *
+   * - `'rank-math'`: `rank_math_title` / `rank_math_description` / `rank_math_focus_keyword`
+   * - `'yoast'`: `_yoast_wpseo_title` / `_yoast_wpseo_metadesc` / `_yoast_wpseo_focuskw`
+   *
+   * 未指定のまま `seo` を渡すと `WPPosterError` を投げる（どこにも書かずに捨てないため）。
+   *
+   * **どちらのプラグインも、初期状態では自分の meta を REST に登録していない。** WP の REST は
+   * 登録されていない meta を**エラーを出さずに捨てる**ので、サイト側で `register_post_meta`
+   * （`show_in_rest: true`。Yoast のキーは `_` で始まる保護メタなので `auth_callback` も）が要る。
+   * 書けたかは `onUnsavedMeta` で確かめられる（README の「SEO メタ」参照）。
+   */
+  seoPlugin?: SeoPlugin;
+  /**
+   * 送った meta のうち、保存後の応答に現れなかったキー（＝サイト側で REST に登録されておらず、
+   * WP が黙って捨てたキー）を受け取る callback。投稿・更新のたびに、取りこぼしがあったときだけ呼ばれる。
+   *
+   * 投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる。
+   * 応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので呼ばない。
+   */
+  onUnsavedMeta?: (info: UnsavedMetaInfo) => void;
+}
+
+/** `WPPosterConfig.seoPlugin` に指定できる SEO プラグイン */
+export type SeoPlugin = 'rank-math' | 'yoast';
+
+/** SEO プラグインに依存しない SEO 項目。`WPPosterConfig.seoPlugin` で各プラグインの meta に置き換える */
+export interface SeoInput {
+  /** 検索結果に出すタイトル */
+  title?: string;
+  /** メタディスクリプション */
+  description?: string;
+  /** フォーカスキーワード */
+  focusKeyword?: string;
+}
+
+/** `WPPosterConfig.onUnsavedMeta` に渡す情報 */
+export interface UnsavedMetaInfo {
+  /** 投稿の ID */
+  postId: number;
+  /** 送ったのに保存後の応答に無かった meta のキー */
+  keys: string[];
 }
 
 /** WPPoster.publish() / .update() に渡す投稿入力 */
@@ -54,7 +97,12 @@ export interface PostInput {
   tags?: string[];
   /** アイキャッチ画像 */
   featuredImage?: ImageInput | null;
-  /** Rank Math 等のメタ */
+  /**
+   * SEO プラグインに依存しない SEO 項目。`WPPosterConfig.seoPlugin` のキーに置き換えて `meta` と一緒に送る。
+   * `meta` に同じキーを別の値で書くと `WPPosterError`（どちらを優先したかを黙って決めない）
+   */
+  seo?: SeoInput;
+  /** Rank Math 等のメタ（任意の post meta） */
   meta?: PostMeta;
   /** マーカートランスフォーマー（呼び出し側から差し込む） */
   markerTransformers?: MarkerTransformer[];
@@ -98,6 +146,11 @@ export interface WPPostResponse {
   status: string;
   date: string;
   title: { rendered: string };
+  /**
+   * REST に登録された post meta。WP は登録の無い post type でも空配列 `[]` を返す。
+   * `_fields` で絞ると含まれない
+   */
+  meta?: Record<string, unknown> | unknown[];
 }
 
 /** WP REST タグ/カテゴリのレスポンス */
