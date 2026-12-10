@@ -135,3 +135,114 @@ describe('markdownToBlocks: マーカートランスフォーマー結合', () =
     expect(a).toBe(b);
   });
 });
+
+describe('markdownToBlocks: 改ページ・続きを読む', () => {
+  it('単独行の <!--nextpage--> を core/nextpage にする', () => {
+    const out = markdownToBlocks('1 ページ目。\n\n<!--nextpage-->\n\n2 ページ目。');
+    expect(out).toBe(
+      '<!-- wp:paragraph -->\n<p>1 ページ目。</p>\n<!-- /wp:paragraph -->\n\n' +
+        '<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->\n\n' +
+        '<!-- wp:paragraph -->\n<p>2 ページ目。</p>\n<!-- /wp:paragraph -->',
+    );
+  });
+
+  it('空行を挟まず次の段落が続いても core/nextpage にする', () => {
+    const out = markdownToBlocks('<!--nextpage-->\n次の段落');
+    expect(out).toContain('<!-- wp:nextpage -->\n<!--nextpage-->\n<!-- /wp:nextpage -->');
+    expect(out).toContain('<p>次の段落</p>');
+  });
+
+  it('<!--more--> を core/more にする', () => {
+    expect(markdownToBlocks('<!--more-->')).toBe(
+      '<!-- wp:more -->\n<!--more-->\n<!-- /wp:more -->',
+    );
+    expect(markdownToBlocks('<!--more -->')).toBe(
+      '<!-- wp:more -->\n<!--more-->\n<!-- /wp:more -->',
+    );
+  });
+
+  it('<!--more 文言--> は customText 付きの core/more にする', () => {
+    expect(markdownToBlocks('<!--more 続きを読む-->')).toBe(
+      '<!-- wp:more {"customText":"続きを読む"} -->\n<!--more 続きを読む-->\n<!-- /wp:more -->',
+    );
+  });
+
+  it('customText の属性はコメントを壊す文字を \\u 形式にする', () => {
+    const out = markdownToBlocks('<!--more <b>"A" & B</b>-->');
+    expect(out).toContain(
+      '<!-- wp:more {"customText":"\\u003cb\\u003e\\u0022A\\u0022 \\u0026 B\\u003c/b\\u003e"} -->',
+    );
+    expect(out).toContain('<!--more <b>"A" & B</b>-->');
+  });
+
+  it('似ているが違うコメント・ほかの HTML は従来どおり core/html', () => {
+    expect(markdownToBlocks('<!--moreover-->')).toContain('<!-- wp:html -->');
+    expect(markdownToBlocks('<!--nextpage 2-->')).toContain('<!-- wp:html -->');
+    expect(markdownToBlocks('<div>x</div>')).toBe(
+      '<!-- wp:html -->\n<div>x</div>\n<!-- /wp:html -->',
+    );
+  });
+
+  it('段落の中に書いた <!--nextpage--> はブロックにしない', () => {
+    const out = markdownToBlocks('文中 <!--nextpage--> の例');
+    expect(out).not.toContain('<!-- wp:nextpage -->');
+  });
+
+  it('<!--more--> の次の行の <!--noteaser--> は noTeaser 付きの core/more にまとめる', () => {
+    expect(markdownToBlocks('<!--more-->\n<!--noteaser-->\n\n本文')).toBe(
+      '<!-- wp:more {"noTeaser":true} -->\n<!--more-->\n<!--noteaser-->\n<!-- /wp:more -->\n\n' +
+        '<!-- wp:paragraph -->\n<p>本文</p>\n<!-- /wp:paragraph -->',
+    );
+    expect(markdownToBlocks('<!--more 続き-->\n<!--noteaser-->')).toBe(
+      '<!-- wp:more {"customText":"続き","noTeaser":true} -->\n<!--more 続き-->\n<!--noteaser-->\n<!-- /wp:more -->',
+    );
+  });
+
+  it('<!--more--> の後でない <!--noteaser--> は core/html のまま', () => {
+    expect(markdownToBlocks('<!--noteaser-->')).toBe(
+      '<!-- wp:html -->\n<!--noteaser-->\n<!-- /wp:html -->',
+    );
+    expect(markdownToBlocks('<!--nextpage-->\n<!--noteaser-->')).toContain('<!-- wp:html -->');
+  });
+
+  it('引用の中の <!--nextpage--> / <!--more--> はブロックにしない（最上位にしか置けない）', () => {
+    const out = markdownToBlocks('> <!--nextpage-->\n>\n> <!--more-->');
+    expect(out).not.toContain('<!-- wp:nextpage');
+    expect(out).not.toContain('<!-- wp:more');
+  });
+});
+
+describe('markdownToBlocks: 続きを読むの文言の境界', () => {
+  it('コメントの後に文字が続く行は core/html のまま', () => {
+    const out = markdownToBlocks('<!--more 続き-->本文<!--other-->');
+    expect(out).not.toContain('<!-- wp:more');
+    expect(out).toContain('<!-- wp:html -->');
+  });
+
+  it('文言の末尾のバックスラッシュで属性の JSON を壊さない', () => {
+    const out = markdownToBlocks('<!--more path\\-->');
+    const m = /^<!-- wp:more (\{.*\}) -->/.exec(out);
+    expect(m).not.toBeNull();
+    expect(JSON.parse(m![1])).toEqual({ customText: 'path\\' });
+  });
+
+  it('文言の中の引用符は \\u0022 にして、JSON として読める', () => {
+    const out = markdownToBlocks('<!--more a"b\\"c-->');
+    const m = /^<!-- wp:more (\{.*\}) -->/.exec(out);
+    expect(m![1]).not.toMatch(/[^\\]\\"/);
+    expect(JSON.parse(m![1])).toEqual({ customText: 'a"b\\"c' });
+  });
+});
+
+describe('markdownToBlocks: 続きを読むの判定の速さ', () => {
+  it('空白の多い閉じていない行でも時間がかからない', () => {
+    const start = Date.now();
+    const out = markdownToBlocks(`<!--more${' '.repeat(50000)}x-->y`);
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(out).not.toContain('<!-- wp:more');
+  });
+
+  it('<!--more\t文言--> のタブ区切りも受け付ける', () => {
+    expect(markdownToBlocks('<!--more\t続き-->')).toContain('{"customText":"続き"}');
+  });
+});

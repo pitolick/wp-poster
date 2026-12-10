@@ -607,3 +607,151 @@ describe('WPPoster: 引用の中の画像（解決から出力まで）', () => 
     expect(content).not.toContain('{id=');
   });
 });
+
+describe('WPPoster: seo と meta の保存確認', () => {
+  const postRes = (meta?: unknown) =>
+    jsonRes(
+      {
+        id: 7,
+        link: '',
+        status: 'draft',
+        date: 'd',
+        title: { rendered: '' },
+        ...(meta === undefined ? {} : { meta }),
+      },
+      201,
+    );
+
+  it('seo を seoPlugin のキーに置き換えて meta と一緒に送る', async () => {
+    const { fetch: f, calls } = makeRecordingFetch(() => postRes());
+    const poster = new WPPoster({
+      url: 'https://e',
+      username: 'u',
+      appPassword: 'p',
+      fetch: f,
+      seoPlugin: 'yoast',
+    });
+
+    await poster.publish({
+      title: 't',
+      content: 'c',
+      seo: { title: 'SEO', description: '説明' },
+      meta: { other: 1 },
+    });
+
+    const post = calls.find((c) => c.url.endsWith('/wp/v2/posts') && c.method === 'POST');
+    expect((post!.body as { meta: Record<string, unknown> }).meta).toEqual({
+      other: 1,
+      _yoast_wpseo_title: 'SEO',
+      _yoast_wpseo_metadesc: '説明',
+    });
+  });
+
+  it('seoPlugin が無いのに seo を渡すと、何も送る前に投げる', async () => {
+    const { fetch: f, calls } = makeRecordingFetch(() => postRes());
+    const poster = new WPPoster({ url: 'https://e', username: 'u', appPassword: 'p', fetch: f });
+
+    await expect(
+      poster.publish({
+        title: 't',
+        content: 'c',
+        tags: ['新しいタグ'],
+        featuredImage: { source: 'https://e/a.jpg' },
+        seo: { title: 'SEO' },
+      }),
+    ).rejects.toThrow(/seoPlugin/);
+    expect(calls).toEqual([]);
+  });
+
+  it('seo も meta も無ければ meta を送らない', async () => {
+    const { fetch: f, calls } = makeRecordingFetch(() => postRes());
+    const poster = new WPPoster({
+      url: 'https://e',
+      username: 'u',
+      appPassword: 'p',
+      fetch: f,
+      seoPlugin: 'rank-math',
+    });
+    await poster.publish({ title: 't', content: 'c' });
+    const post = calls.find((c) => c.url.endsWith('/wp/v2/posts') && c.method === 'POST');
+    expect(post!.body).not.toHaveProperty('meta');
+  });
+
+  it('応答の meta に無いキーを onUnsavedMeta に知らせる', async () => {
+    const { fetch: f } = makeRecordingFetch(() => postRes({ rank_math_title: 'SEO' }));
+    const onUnsavedMeta = vi.fn();
+    const poster = new WPPoster({
+      url: 'https://e',
+      username: 'u',
+      appPassword: 'p',
+      fetch: f,
+      seoPlugin: 'rank-math',
+      onUnsavedMeta,
+    });
+
+    await poster.publish({ title: 't', content: 'c', seo: { title: 'SEO', description: 'D' } });
+
+    expect(onUnsavedMeta).toHaveBeenCalledWith({ postId: 7, keys: ['rank_math_description'] });
+  });
+
+  it('全部保存されていれば・応答に meta が無ければ・meta を送っていなければ呼ばない', async () => {
+    for (const [meta, input] of [
+      [{ a: 1 }, { meta: { a: 1 } }],
+      [undefined, { meta: { a: 1 } }],
+      [[], {}],
+    ] as const) {
+      const { fetch: f } = makeRecordingFetch(() => postRes(meta));
+      const onUnsavedMeta = vi.fn();
+      const poster = new WPPoster({
+        url: 'https://e',
+        username: 'u',
+        appPassword: 'p',
+        fetch: f,
+        onUnsavedMeta,
+      });
+      await poster.publish({ title: 't', content: 'c', ...input });
+      expect(onUnsavedMeta).not.toHaveBeenCalled();
+    }
+  });
+
+  it('update・upsertBySlug（既存の更新）でも確かめる', async () => {
+    const { fetch: f } = makeRecordingFetch((c) => {
+      if (c.method === 'GET') return jsonRes([{ id: 7 }]);
+      return postRes([]);
+    });
+    const onUnsavedMeta = vi.fn();
+    const poster = new WPPoster({
+      url: 'https://e',
+      username: 'u',
+      appPassword: 'p',
+      fetch: f,
+      onUnsavedMeta,
+    });
+
+    await poster.update(7, { meta: { a: 1 } });
+    await poster.upsertBySlug('posts', { title: 't', content: 'c', slug: 's', meta: { b: 1 } });
+
+    expect(onUnsavedMeta.mock.calls).toEqual([
+      [{ postId: 7, keys: ['a'] }],
+      [{ postId: 7, keys: ['b'] }],
+    ]);
+  });
+
+  it('onUnsavedMeta が投げても、メディアの親の設定と cacheBust は済んでいる', async () => {
+    const { fetch: f } = makeRecordingFetch(() => postRes([]));
+    const cacheBust = vi.fn();
+    const poster = new WPPoster({
+      url: 'https://e',
+      username: 'u',
+      appPassword: 'p',
+      fetch: f,
+      onUnsavedMeta: () => {
+        throw new Error('unsaved');
+      },
+    });
+    await expect(
+      poster.publish({ title: 't', content: 'c', meta: { a: 1 } }, { cacheBust }),
+    ).rejects.toThrow('unsaved');
+    expect(cacheBust).toHaveBeenCalledTimes(1);
+  });
+});

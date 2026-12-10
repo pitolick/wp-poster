@@ -35,7 +35,7 @@ npm install @pitolick/wp-poster
 - Markdown → Gutenberg ブロック変換（`marked` ベース）
 - プラガブルなマーカートランスフォーマー拡張ポイント
 - 画像のダウンロード・アップロード
-- Rank Math 等の SEO メタ設定
+- SEO メタ設定（Rank Math・Yoast SEO）
 - キャッシュバストフックポイント（将来用）
 
 ## 使い方
@@ -74,6 +74,7 @@ const poster = new WPPoster({
   url: process.env.WP_URL!,
   username: process.env.WP_USERNAME!,
   appPassword: process.env.WP_APP_PASSWORD!,
+  seoPlugin: 'rank-math',
 });
 
 const post = await poster.publish({
@@ -83,7 +84,7 @@ const post = await poster.publish({
   tags: ['typescript', 'wordpress'],
   categories: ['blog'],
   featuredImage: { source: 'https://example.com/cover.jpg', alt: 'カバー画像' },
-  meta: { rank_math_title: 'SEO タイトル', rank_math_description: 'SEO 説明' },
+  seo: { title: 'SEO タイトル', description: 'SEO 説明' }, // seoPlugin の指定が要る（後述）
   markerTransformers: [youtubeMarker],
 });
 
@@ -100,6 +101,8 @@ console.log(post.link);
 | `username` | ✓ | WP ユーザー名 |
 | `appPassword` | ✓ | Application Password |
 | `fetch` | | テスト等から差し替える fetch 実装 |
+| `seoPlugin` | | `input.seo` を書く SEO プラグイン（`'rank-math'` / `'yoast'`）。[SEO メタ](#seo-メタ) |
+| `onUnsavedMeta` | | 送った meta のうち保存されなかったキーを受け取る。[SEO メタ](#seo-メタ) |
 
 ### `poster.publish(input, options?)`
 
@@ -122,6 +125,74 @@ console.log(post.link);
 // 公開状態は WP 管理画面で決める運用（再投稿で下書きに戻さない）
 await poster.upsertBySlug('posts', input, { statusOnUpdate: 'omit' });
 ```
+
+### SEO メタ
+
+`input.seo`（`{ title?, description?, focusKeyword? }`）は、`seoPlugin` に指定した SEO プラグインの post meta に置き換えて送る。`meta` に直接キーを書くこともできる（同じキーに別の値を書くと `WPPosterError`）。
+
+| `seo` の項目 | `'rank-math'` | `'yoast'` |
+| --- | --- | --- |
+| `title` | `rank_math_title` | `_yoast_wpseo_title` |
+| `description` | `rank_math_description` | `_yoast_wpseo_metadesc` |
+| `focusKeyword` | `rank_math_focus_keyword` | `_yoast_wpseo_focuskw` |
+
+```ts
+const poster = new WPPoster({
+  ...config,
+  seoPlugin: 'rank-math',
+  onUnsavedMeta: ({ postId, keys }) => {
+    throw new Error(`投稿 ${postId} の meta が保存されていません: ${keys.join(', ')}`);
+  },
+});
+await poster.publish({ title, content, seo: { title: 'SEO タイトル', description: '説明' } });
+```
+
+**サイト側で meta を REST に登録する必要がある。** WP の REST は `register_post_meta`（`show_in_rest`）されていない meta を**エラーを出さずに捨てる**。Rank Math も Yoast SEO も、初期状態では自分の meta を REST に登録していない。次のような mu-plugin（`wp-content/mu-plugins/` に置く PHP ファイル）で登録する。Yoast のキーは `_` で始まる保護メタなので、`auth_callback` が無いと書けない。
+
+```php
+<?php
+/**
+ * Plugin Name: SEO meta for REST
+ */
+add_action( 'init', function () {
+	$keys = array(
+		// Rank Math
+		'rank_math_title',
+		'rank_math_description',
+		'rank_math_focus_keyword',
+		// Yoast SEO（使う方だけ残す）
+		// '_yoast_wpseo_title',
+		// '_yoast_wpseo_metadesc',
+		// '_yoast_wpseo_focuskw',
+	);
+	foreach ( $keys as $key ) {
+		register_post_meta(
+			'post', // 固定ページやカスタム投稿タイプにも使うなら、その post type ごとに登録する（下の注意も参照）
+			$key,
+			array(
+				'type'              => 'string',
+				'single'            => true,
+				'show_in_rest'      => true,
+				// sanitize_text_field は使わない（`%de` のような「% と 16 進 2 桁」を消すので、
+				// Rank Math の `%description%`・Yoast の `%%date%%` などの置換変数が壊れる）。
+				// タグを除く前に、タグでない単独の `<` を `&lt;` にする（`x<y` が `x` に切り詰められないように）
+				'sanitize_callback' => function ( $value ) {
+					return trim( wp_strip_all_tags( wp_pre_kses_less_than( (string) $value ) ) );
+				},
+				'auth_callback'     => function ( $allowed, $meta_key, $post_id ) {
+					return current_user_can( 'edit_post', $post_id );
+				},
+			)
+		);
+	}
+} );
+```
+
+カスタム投稿タイプに登録するときは、その post type が `custom-fields` を support している必要がある（`supports` に無ければ `add_post_type_support( 'my_type', 'custom-fields' )`）。support が無いと REST の応答にも `meta` が出ず、書いた meta は捨てられ、下の `onUnsavedMeta` でも検知できない。
+
+登録漏れに気づけるよう、`onUnsavedMeta` を指定すると、投稿・更新の応答の `meta` に現れなかったキーを知らせる（`seo` 由来のキーに限らず、送った meta 全部が対象）。値が `null` のキー（削除の指定）は対象にしない。投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる（メディアの親の設定・`cacheBust` の後に呼ぶ。投げると戻り値は受け取れないので `postId` を使う）。応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので呼ばない。
+
+Yoast SEO は、meta を REST から書いても投稿一覧の SEO・読みやすさのスコアは再計算されない（エディタで保存したときに計算される）。
 
 ### 一覧を全ページ取る（`WPClient.getPage` / `WPClient.getAll`）
 
@@ -222,7 +293,11 @@ Gutenberg のブロックバリデーションは寛容ではなく、`responsiv
 | ` ```code``` ` | `core/code` |
 | `---` | `core/separator` |
 | `![alt](src "キャプション"){id=… size=…}` 単独段落 | `core/image`（[本文の画像](#本文の画像)） |
+| 単独行の `<!--nextpage-->` | `core/nextpage`（改ページ） |
+| 単独行の `<!--more-->` / `<!--more 文言-->` | `core/more`（続きを読む。文言は `customText`。次の行の `<!--noteaser-->` は `noTeaser` にまとめる） |
 | 上記以外 | `core/html` フォールバック |
+
+`<!--nextpage-->` / `<!--more-->` をブロックにするのは最上位に書いたときだけ（引用の中などは `core/html` のまま。どちらのブロックも最上位にしか置けない）。
 
 ## Markdown ドラフトファイルからの投稿
 
@@ -243,7 +318,8 @@ if (warnings.length > 0) {
   console.warn(warnings);
 }
 
-const poster = new WPPoster({ url, username, appPassword });
+// frontmatter に seo を書くなら seoPlugin が要る（無いと WPPosterError）
+const poster = new WPPoster({ url, username, appPassword, seoPlugin: 'rank-math' });
 await poster.publish({
   ...input!,
   markerTransformers: [affilicardMarker], // サイト固有マーカーは呼び出し側で注入
@@ -270,8 +346,12 @@ tags:
 featuredImage:
   source: https://example.com/cover.jpg
   alt: 表紙
-meta:
-  rank_math_title: SEO タイトル
+meta: # 任意の post meta（サイト側で REST に登録されたもの）
+  custom_field: 値
+seo: # WPPosterConfig.seoPlugin のキーに置き換えて送る
+  title: SEO タイトル
+  description: メタディスクリプション
+  focusKeyword: キーワード
 
 # オプション（orchestrator 用トレースメタ。wp-poster は解釈せず WP にも送らない）
 source:

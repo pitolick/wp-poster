@@ -14,8 +14,32 @@ export interface MarkdownOptions {
 export function markdownToBlocks(markdown: string, options: MarkdownOptions = {}): string {
   const { text, placeholders } = extractMarkers(markdown, options.markerTransformers ?? []);
   const tokens = marked.lexer(text);
-  const blocksHtml = tokens.map(renderToken).filter(Boolean).join('\n\n');
+  const blocksHtml = renderTopLevel(tokens).filter(Boolean).join('\n\n');
   return restoreMarkers(blocksHtml, placeholders);
+}
+
+/**
+ * 最上位のトークンを変換する。改ページ・続きを読むは最上位でだけブロックにする
+ * （core/nextpage・core/more は引用などの中に置けない。WP も引用の途中で本文を切ってしまう）。
+ */
+function renderTopLevel(tokens: Token[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'html') {
+      // `<!--more-->` の直後の行の `<!--noteaser-->` は、ブロックエディタと同じく core/more の noTeaser にまとめる
+      const next = tokens[i + 1];
+      const noTeaser = next?.type === 'html' && next.raw.trim() === NOTEASER;
+      const pageBreak = renderPageBreak(token.raw, noTeaser);
+      if (pageBreak) {
+        out.push(pageBreak.html);
+        if (pageBreak.usedNoTeaser) i++;
+        continue;
+      }
+    }
+    out.push(renderToken(token));
+  }
+  return out;
 }
 
 function renderToken(token: Token): string {
@@ -38,6 +62,73 @@ function renderToken(token: Token): string {
       // 未対応トークンは生 HTML として core/html ブロックに退避（後続タスクで上書き）
       return wrapBlock('html', marked.parser([token]).trim());
   }
+}
+
+/** 単独行の `<!--nextpage-->` */
+const RE_NEXTPAGE = /^<!--nextpage-->$/;
+/** 単独行の `<!--more-->` / `<!--more 続きを読む-->`（後ろの文字は「続きを読む」のリンクの文言） */
+
+/** `<!--more-->` の抜粋を本文の先頭に出さない印 */
+const NOTEASER = '<!--noteaser-->';
+
+/**
+ * WP 標準の改ページ（`<!--nextpage-->`）・続きを読む（`<!--more-->`）の行を、
+ * ブロックエディタが保存するのと同じ形の core/nextpage・core/more にする。
+ * 当たらなければ null（呼び出し側が core/html に退避する）。
+ * `noTeaser` は次の行が `<!--noteaser-->` か。core/more にまとめたら `usedNoTeaser` を true で返す。
+ */
+function renderPageBreak(
+  raw: string,
+  noTeaser: boolean,
+): { html: string; usedNoTeaser: boolean } | null {
+  const text = raw.trim();
+  if (RE_NEXTPAGE.test(text)) {
+    return { html: wrapBlock('nextpage', '<!--nextpage-->'), usedNoTeaser: false };
+  }
+  const more = parseMore(text);
+  if (more === null) return null;
+  const customText = more;
+  const attrs: Record<string, unknown> = {};
+  if (customText) attrs.customText = customText;
+  if (noTeaser) attrs.noTeaser = true;
+  const name = Object.keys(attrs).length ? `more ${serializeBlockAttrs(attrs)}` : 'more';
+  const body = [customText ? `<!--more ${customText}-->` : '<!--more-->'];
+  if (noTeaser) body.push(NOTEASER);
+  return { html: wrapBlock(name, body.join('\n')), usedNoTeaser: noTeaser };
+}
+
+/**
+ * `<!--more-->` / `<!--more 文言-->` の行なら文言（無ければ空文字）を、違えば null を返す。
+ * 文言は `more` の後に空白で区切って書いたもの。文言に `-->` や改行を含む行
+ * （`<!--more 続き-->本文<!--x-->` など）は対象外（core/html のまま）。
+ * 正規表現の後戻りで長い行に時間がかからないよう、前後を確かめて中を調べるだけにする。
+ */
+function parseMore(text: string): string | null {
+  const head = '<!--more';
+  const tail = '-->';
+  if (!text.startsWith(head) || !text.endsWith(tail) || text.length < head.length + tail.length) {
+    return null;
+  }
+  const inner = text.slice(head.length, text.length - tail.length);
+  if (inner !== '' && inner[0] !== ' ' && inner[0] !== '\t') return null; // <!--moreover--> など
+  if (inner.includes(tail) || inner.includes('\n')) return null;
+  return inner.trim();
+}
+
+/**
+ * ブロックのコメントに書く属性の JSON。ブロックエディタ（serializeAttributes）と同じく、
+ * コメントを途中で閉じたり HTML として読まれたりする文字を \u 形式にする。
+ */
+function serializeBlockAttrs(attrs: Record<string, unknown>): string {
+  return (
+    JSON.stringify(attrs)
+      .replace(/--/g, '\\u002d\\u002d')
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      // 文字列の中の `\"` だけを置き換える。`\\`（バックスラッシュそのもの）は飛ばして、その後の閉じ引用符を壊さない
+      .replace(/\\\\|\\"/g, (m) => (m === '\\"' ? '\\u0022' : m))
+  );
 }
 
 /** core/heading の level 既定値。既定値は属性に書かないのが現行 WP の保存形。 */
