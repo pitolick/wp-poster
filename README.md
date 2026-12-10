@@ -183,7 +183,7 @@ add_action( 'init', function () {
 } );
 ```
 
-登録漏れに気づけるよう、`onUnsavedMeta` を指定すると、投稿・更新の応答の `meta` に現れなかったキーを知らせる（`seo` 由来のキーに限らず、送った meta 全部が対象）。投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる。応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので呼ばない。
+登録漏れに気づけるよう、`onUnsavedMeta` を指定すると、投稿・更新の応答の `meta` に現れなかったキーを知らせる（`seo` 由来のキーに限らず、送った meta 全部が対象）。値が `null` のキー（削除の指定）は対象にしない。投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる（メディアの親の設定・`cacheBust` の後に呼ぶ。投げると戻り値は受け取れないので `postId` を使う）。応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので呼ばない。
 
 Yoast SEO は、meta を REST から書いても投稿一覧の SEO・読みやすさのスコアは再計算されない（エディタで保存したときに計算される）。
 
@@ -287,8 +287,10 @@ Gutenberg のブロックバリデーションは寛容ではなく、`responsiv
 | `---` | `core/separator` |
 | `![alt](src "キャプション"){id=… size=…}` 単独段落 | `core/image`（[本文の画像](#本文の画像)） |
 | 単独行の `<!--nextpage-->` | `core/nextpage`（改ページ） |
-| 単独行の `<!--more-->` / `<!--more 文言-->` | `core/more`（続きを読む。文言は `customText`） |
+| 単独行の `<!--more-->` / `<!--more 文言-->` | `core/more`（続きを読む。文言は `customText`。次の行の `<!--noteaser-->` は `noTeaser` にまとめる） |
 | 上記以外 | `core/html` フォールバック |
+
+`<!--nextpage-->` / `<!--more-->` をブロックにするのは最上位に書いたときだけ（引用の中などは `core/html` のまま。どちらのブロックも最上位にしか置けない）。
 
 ## Markdown ドラフトファイルからの投稿
 

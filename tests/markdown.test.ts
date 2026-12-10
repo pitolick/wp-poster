@@ -187,4 +187,27 @@ describe('markdownToBlocks: 改ページ・続きを読む', () => {
     const out = markdownToBlocks('文中 <!--nextpage--> の例');
     expect(out).not.toContain('<!-- wp:nextpage -->');
   });
+
+  it('<!--more--> の次の行の <!--noteaser--> は noTeaser 付きの core/more にまとめる', () => {
+    expect(markdownToBlocks('<!--more-->\n<!--noteaser-->\n\n本文')).toBe(
+      '<!-- wp:more {"noTeaser":true} -->\n<!--more-->\n<!--noteaser-->\n<!-- /wp:more -->\n\n' +
+        '<!-- wp:paragraph -->\n<p>本文</p>\n<!-- /wp:paragraph -->',
+    );
+    expect(markdownToBlocks('<!--more 続き-->\n<!--noteaser-->')).toBe(
+      '<!-- wp:more {"customText":"続き","noTeaser":true} -->\n<!--more 続き-->\n<!--noteaser-->\n<!-- /wp:more -->',
+    );
+  });
+
+  it('<!--more--> の後でない <!--noteaser--> は core/html のまま', () => {
+    expect(markdownToBlocks('<!--noteaser-->')).toBe(
+      '<!-- wp:html -->\n<!--noteaser-->\n<!-- /wp:html -->',
+    );
+    expect(markdownToBlocks('<!--nextpage-->\n<!--noteaser-->')).toContain('<!-- wp:html -->');
+  });
+
+  it('引用の中の <!--nextpage--> / <!--more--> はブロックにしない（最上位にしか置けない）', () => {
+    const out = markdownToBlocks('> <!--nextpage-->\n>\n> <!--more-->');
+    expect(out).not.toContain('<!-- wp:nextpage');
+    expect(out).not.toContain('<!-- wp:more');
+  });
 });

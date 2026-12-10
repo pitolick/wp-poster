@@ -51,7 +51,9 @@ export interface WPPosterConfig {
    * 送った meta のうち、保存後の応答に現れなかったキー（＝サイト側で REST に登録されておらず、
    * WP が黙って捨てたキー）を受け取る callback。投稿・更新のたびに、取りこぼしがあったときだけ呼ばれる。
    *
-   * 投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる。
+   * 投稿そのものは保存済みなので wp-poster は例外を投げない。止めたいときは callback の中で投げる
+   * （メディアの親の設定・cacheBust の後に呼ぶ。投げると publish 等の戻り値は受け取れないので、`postId` を使う）。
+   * 値が `null` のキー（削除の指定）は対象にしない。
    * 応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので呼ばない。
    */
   onUnsavedMeta?: (info: UnsavedMetaInfo) => void;

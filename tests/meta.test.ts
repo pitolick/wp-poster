@@ -118,6 +118,10 @@ describe('findUnsavedMetaKeys', () => {
     expect(findUnsavedMetaKeys({ a: 1 }, [])).toEqual(['a']);
   });
 
+  it('null（削除の指定）のキーは数えない', () => {
+    expect(findUnsavedMetaKeys({ a: null, b: 1 }, {})).toEqual(['b']);
+  });
+
   it('応答に meta が無ければ確かめられないので null', () => {
     expect(findUnsavedMetaKeys({ a: 1 }, undefined)).toBeNull();
   });

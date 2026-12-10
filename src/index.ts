@@ -120,8 +120,9 @@ export class WPPoster {
   async publish(input: PostInput, options: PublishOptions = {}): Promise<WPPostResponse> {
     const built = await this.buildPayload(input, options);
     const post = await this.client.createPost(built.payload);
-    await this.afterSave(built, post);
+    await this.attachMedia(built, post.id);
     await (options.cacheBust ?? noopCacheBust)(post);
+    this.checkUnsavedMeta(built.payload, post);
     return post;
   }
 
@@ -133,8 +134,9 @@ export class WPPoster {
   ): Promise<WPPostResponse> {
     const built = await this.buildPayload(input, options);
     const post = await this.client.updatePost(id, built.payload);
-    await this.afterSave(built, post);
+    await this.attachMedia(built, post.id);
     await (options.cacheBust ?? noopCacheBust)(post);
+    this.checkUnsavedMeta(built.payload, post);
     return post;
   }
 
@@ -179,8 +181,9 @@ export class WPPoster {
       post = await this.client.createAt(postType, payload);
       created = true;
     }
-    await this.afterSave(built, post);
+    await this.attachMedia(built, post.id);
     await (options.cacheBust ?? noopCacheBust)(post);
+    this.checkUnsavedMeta(built.payload, post);
     return {
       id: post.id,
       created,
@@ -189,15 +192,10 @@ export class WPPoster {
     };
   }
 
-  /** 保存後の処理: メディアの親の設定と、送った meta が保存されたかの確認 */
-  private async afterSave(built: BuiltPayload, post: WPPostResponse): Promise<void> {
-    await this.attachMedia(built, post.id);
-    this.checkUnsavedMeta(built.payload, post);
-  }
-
   /**
    * 送った meta が保存後の応答に現れたかを確かめ、無いキーがあれば `onUnsavedMeta` に知らせる。
-   * WP の REST は、`register_post_meta`（`show_in_rest`）されていない meta をエラーを出さずに捨てるため
+   * WP の REST は、`register_post_meta`（`show_in_rest`）されていない meta をエラーを出さずに捨てるため。
+   * callback が投げても後片付けが済んでいるよう、メディアの親の設定と cacheBust の後に呼ぶ
    */
   private checkUnsavedMeta(payload: Record<string, unknown>, post: WPPostResponse): void {
     if (!this.onUnsavedMeta) return;

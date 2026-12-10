@@ -736,4 +736,22 @@ describe('WPPoster: seo と meta の保存確認', () => {
       [{ postId: 7, keys: ['b'] }],
     ]);
   });
+
+  it('onUnsavedMeta が投げても、メディアの親の設定と cacheBust は済んでいる', async () => {
+    const { fetch: f } = makeRecordingFetch(() => postRes([]));
+    const cacheBust = vi.fn();
+    const poster = new WPPoster({
+      url: 'https://e',
+      username: 'u',
+      appPassword: 'p',
+      fetch: f,
+      onUnsavedMeta: () => {
+        throw new Error('unsaved');
+      },
+    });
+    await expect(
+      poster.publish({ title: 't', content: 'c', meta: { a: 1 } }, { cacheBust }),
+    ).rejects.toThrow('unsaved');
+    expect(cacheBust).toHaveBeenCalledTimes(1);
+  });
 });

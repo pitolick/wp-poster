@@ -89,6 +89,7 @@ export function mergeSeoMeta(
 /**
  * 送った meta のうち、保存後の応答の `meta` に無いキーを返す（WP が REST に登録の無い meta を黙って捨てたもの）。
  * 応答に `meta` が無い（`_fields` で絞った等）ときは確かめられないので `null`。
+ * 値が `null` のキー（削除の指定）は対象にしない。
  */
 export function findUnsavedMetaKeys(
   sent: Record<string, unknown>,
@@ -97,5 +98,6 @@ export function findUnsavedMetaKeys(
   if (responseMeta === undefined || responseMeta === null) return null;
   // PHP の空の連想配列は JSON で [] になる（登録された meta が 1 つも無い post type）
   const saved = Array.isArray(responseMeta) ? {} : responseMeta;
-  return Object.keys(sent).filter((key) => !Object.hasOwn(saved, key));
+  // null は削除の指定。消えていて当然なので数えない
+  return Object.keys(sent).filter((key) => sent[key] !== null && !Object.hasOwn(saved, key));
 }
